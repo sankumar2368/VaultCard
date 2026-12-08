@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,15 +33,23 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -67,14 +76,17 @@ import com.example.domain.LuhnValidator
 import com.example.domain.PaymentCard
 import com.example.domain.ScannedCardDraft
 import com.example.ui.components.RealisticCardSurface
-import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.themeAmberTextColor
+import com.example.ui.theme.themeEmeraldTextColor
+import com.example.ui.theme.themeGoldTextColor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CardEditorScreen(
     existingCard: PaymentCard?,
     scannedDraft: ScannedCardDraft?,
+    allExistingCards: List<PaymentCard>,
     onBack: () -> Unit,
     onRescanClick: () -> Unit,
     onSave: (card: PaymentCard, isEdit: Boolean) -> Unit
@@ -118,16 +130,37 @@ fun CardEditorScreen(
     var selectedGradient by remember(existingCard) {
         mutableStateOf(existingCard?.gradientStyle ?: CardGradientStyle.OBSIDIAN_CARBON)
     }
+    var isFavorite by remember(existingCard) {
+        mutableStateOf(existingCard?.isFavorite ?: false)
+    }
     var notes by remember(existingCard) {
         mutableStateOf(existingCard?.notes.orEmpty())
     }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var pendingDuplicateConfirm by remember { mutableStateOf<Pair<PaymentCard, PaymentCard>?>(null) }
 
     val digits = LuhnValidator.digitsOnly(cardNumber)
     val luhnValid = digits.length >= 13 && LuhnValidator.isValid(digits)
     val expiryDigits = expiryText.filter { it.isDigit() }
     val parsedMonth = expiryDigits.take(2)
     val parsedYear = expiryDigits.drop(2).take(2)
+
+    // Live duplicate card detection against existing encrypted cards in vault
+    val matchingDuplicate: PaymentCard? = remember(digits, bankName, cardType, allExistingCards, existingCard) {
+        if (digits.length < 4) null
+        else {
+            allExistingCards.firstOrNull { saved ->
+                if (existingCard != null && saved.id == existingCard.id) return@firstOrNull false
+                val exactPanMatch = digits.length >= 13 && saved.digits == digits
+                val sameBankAndLast4 = digits.length >= 4 &&
+                    saved.last4 == digits.takeLast(4) &&
+                    saved.cardType == cardType &&
+                    saved.bankName.isNotBlank() &&
+                    saved.bankName.equals(bankName.trim(), ignoreCase = true)
+                exactPanMatch || sameBankAndLast4
+            }
+        }
+    }
 
     BackHandler(onBack = onBack)
 
@@ -156,6 +189,16 @@ fun CardEditorScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { isFavorite = !isFavorite },
+                        modifier = Modifier.testTag("editor_favorite_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                            contentDescription = "Toggle Favourite",
+                            tint = if (isFavorite) themeGoldTextColor() else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (!isEdit) {
                         IconButton(
                             onClick = onRescanClick,
@@ -204,7 +247,46 @@ fun CardEditorScreen(
                     isRevealed = true
                 )
 
-                // Card Finish Gradient Selector
+                // Duplicate Card Detection Warning Banner
+                if (matchingDuplicate != null) {
+                    val warnColor = themeAmberTextColor()
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = warnColor.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, warnColor.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("duplicate_card_warning_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WarningAmber,
+                                contentDescription = null,
+                                tint = warnColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Duplicate Card Detected",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = warnColor,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${matchingDuplicate.auditLabel} (${matchingDuplicate.bankName}) is already saved in your vault. Saving will let you update the existing card or keep both.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Custom Card Design Finish Selector (12 Luxury Finishes)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = stringResource(R.string.field_gradient),
@@ -273,7 +355,7 @@ fun CardEditorScreen(
                     }
                 }
 
-                // Card Type & Network Chips
+                // Card Type & Favourite Chips
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -286,6 +368,19 @@ fun CardEditorScreen(
                             modifier = Modifier.testTag("card_type_${type.name.lowercase()}")
                         )
                     }
+                    FilterChip(
+                        selected = isFavorite,
+                        onClick = { isFavorite = !isFavorite },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("Favourite") },
+                        modifier = Modifier.testTag("card_favorite_chip")
+                    )
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -339,7 +434,7 @@ fun CardEditorScreen(
                                 Icon(
                                     imageVector = if (luhnValid) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
                                     contentDescription = null,
-                                    tint = if (luhnValid) EmeraldAccent else MaterialTheme.colorScheme.error,
+                                    tint = if (luhnValid) themeEmeraldTextColor() else MaterialTheme.colorScheme.error,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
@@ -348,7 +443,7 @@ fun CardEditorScreen(
                                     } else {
                                         stringResource(R.string.luhn_invalid)
                                     },
-                                    color = if (luhnValid) EmeraldAccent else MaterialTheme.colorScheme.error
+                                    color = if (luhnValid) themeEmeraldTextColor() else MaterialTheme.colorScheme.error
                                 )
                             }
                         }
@@ -412,7 +507,7 @@ fun CardEditorScreen(
                         validationError = null
                     },
                     label = { Text(stringResource(R.string.field_bank_name)) },
-                    placeholder = { Text("e.g. HDFC Bank, Chase, SBI") },
+                    placeholder = { Text("e.g. HDFC Bank, SBI, ICICI Bank") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     shape = RoundedCornerShape(14.dp),
@@ -451,8 +546,8 @@ fun CardEditorScreen(
                     value = notes,
                     onValueChange = { notes = it },
                     label = { Text(stringResource(R.string.field_notes)) },
-                    placeholder = { Text("Billing cycle, lounge perks, limits…") },
-                    maxLines = 2,
+                    placeholder = { Text("Personal reminders, billing cycle, lounge perks, limits…") },
+                    maxLines = 3,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -484,7 +579,7 @@ fun CardEditorScreen(
                                 validationError = "Enter a valid 3- or 4-digit CVV."
                             }
                             else -> {
-                                val card = PaymentCard(
+                                val candidateCard = PaymentCard(
                                     id = existingCard?.id ?: 0L,
                                     nickname = nickname.trim(),
                                     bankName = bankName.trim().ifBlank { network.displayName },
@@ -497,10 +592,17 @@ fun CardEditorScreen(
                                     network = network,
                                     gradientId = selectedGradient.id,
                                     notes = notes.trim(),
+                                    isFavorite = isFavorite,
+                                    accessCount = existingCard?.accessCount ?: 0,
+                                    lastAccessedAt = existingCard?.lastAccessedAt,
                                     createdAt = existingCard?.createdAt ?: System.currentTimeMillis(),
                                     updatedAt = System.currentTimeMillis()
                                 )
-                                onSave(card, isEdit)
+                                if (!isEdit && matchingDuplicate != null) {
+                                    pendingDuplicateConfirm = candidateCard to matchingDuplicate
+                                } else {
+                                    onSave(candidateCard, isEdit)
+                                }
                             }
                         }
                     },
@@ -526,5 +628,66 @@ fun CardEditorScreen(
                 Spacer(modifier = Modifier.height(20.dp))
             }
         }
+    }
+
+    pendingDuplicateConfirm?.let { (newCard, existingDup) ->
+        AlertDialog(
+            onDismissRequest = { pendingDuplicateConfirm = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = null,
+                    tint = themeAmberTextColor()
+                )
+            },
+            title = { Text("Duplicate Card Entry") },
+            text = {
+                Text(
+                    text = "${existingDup.auditLabel} (${existingDup.bankName}) already exists in your vault. Would you like to update the existing card or save this as a separate entry?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDuplicateConfirm = null
+                        onSave(
+                            newCard.copy(
+                                id = existingDup.id,
+                                accessCount = existingDup.accessCount,
+                                lastAccessedAt = existingDup.lastAccessedAt,
+                                createdAt = existingDup.createdAt
+                            ),
+                            true
+                        )
+                    },
+                    modifier = Modifier.testTag("duplicate_update_existing_button")
+                ) {
+                    Text("Update Existing")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = { pendingDuplicateConfirm = null },
+                        modifier = Modifier.testTag("duplicate_cancel_button")
+                    ) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            pendingDuplicateConfirm = null
+                            onSave(newCard, false)
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.testTag("duplicate_save_both_button")
+                    ) {
+                        Text("Keep Both")
+                    }
+                }
+            }
+        )
     }
 }

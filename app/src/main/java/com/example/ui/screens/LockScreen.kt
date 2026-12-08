@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,11 +24,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -50,7 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.AuthPreference
 import com.example.ui.components.CurrencyMandanaBackground
 import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.GoldAccent
@@ -74,6 +76,8 @@ import com.example.viewmodel.PendingFallbackPinRequest
 @Composable
 fun LockScreen(
     onUnlockClick: () -> Unit,
+    currentAuthPreference: AuthPreference = AuthPreference.FACE_OR_PIN,
+    onChangeSecurityMethodClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     CurrencyMandanaBackground(modifier = modifier) {
@@ -84,115 +88,142 @@ fun LockScreen(
                 .navigationBarsPadding(),
             contentAlignment = Alignment.Center
         ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 460.dp)
-                .padding(horizontal = 28.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            // Luxury Vault Emblem Artwork
-            Box(
-                modifier = Modifier
-                    .size(164.dp)
-                    .clip(CircleShape)
-                    .border(
-                        width = 1.5.dp,
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                GoldAccent.copy(alpha = 0.75f),
-                                EmeraldAccent.copy(alpha = 0.5f),
-                                GoldAccent.copy(alpha = 0.2f)
-                            )
-                        ),
-                        shape = CircleShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_vault_emblem_1796176857870),
-                    contentDescription = "VaultCard cryptographic shield emblem",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = stringResource(R.string.lock_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Cryptographic safeguard badges
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                SecurityBadgeChip(
-                    icon = Icons.Default.WifiOff,
-                    label = stringResource(R.string.badge_offline_only)
-                )
-                SecurityBadgeChip(
-                    icon = Icons.Default.Key,
-                    label = stringResource(R.string.badge_hardware_keystore)
-                )
-                SecurityBadgeChip(
-                    icon = Icons.Default.Shield,
-                    label = stringResource(R.string.badge_screenshot_blocked)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(36.dp))
-
-            Button(
-                onClick = onUnlockClick,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("unlock_vault_button"),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
+                    .widthIn(max = 460.dp)
+                    .padding(horizontal = 28.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.Fingerprint,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
+                // Luxury Vault Emblem Artwork
+                Box(
+                    modifier = Modifier
+                        .size(156.dp)
+                        .clip(CircleShape)
+                        .border(
+                            width = 1.5.dp,
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    GoldAccent.copy(alpha = 0.75f),
+                                    EmeraldAccent.copy(alpha = 0.5f),
+                                    GoldAccent.copy(alpha = 0.2f)
+                                )
+                            ),
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_vault_emblem_1796176857870),
+                        contentDescription = "VaultCard cryptographic shield emblem",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
                 Text(
-                    text = stringResource(R.string.action_unlock_vault),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = stringResource(R.string.lock_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Cryptographic safeguard badges
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SecurityBadgeChip(
+                        icon = Icons.Default.WifiOff,
+                        label = stringResource(R.string.badge_offline_only)
+                    )
+                    SecurityBadgeChip(
+                        icon = Icons.Default.Key,
+                        label = stringResource(R.string.badge_hardware_keystore)
+                    )
+                    SecurityBadgeChip(
+                        icon = Icons.Default.Shield,
+                        label = stringResource(R.string.badge_screenshot_blocked)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                val unlockIcon = when (currentAuthPreference) {
+                    AuthPreference.FACE_OR_PIN, AuthPreference.FACE_LOCK -> Icons.Default.Face
+                    AuthPreference.FINGERPRINT, AuthPreference.BIOMETRIC_OR_PIN -> Icons.Default.Fingerprint
+                    AuthPreference.DEVICE_PIN_ONLY, AuthPreference.VAULT_PIN -> Icons.Default.Pin
+                }
+
+                Button(
+                    onClick = onUnlockClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .testTag("unlock_vault_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Icon(
+                        imageVector = unlockIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Unlock with ${currentAuthPreference.title}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedButton(
+                    onClick = onChangeSecurityMethodClick,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lock_screen_change_security_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Choose Security Lock (Face + PIN / Fingerprint / PIN)",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "Active Mode: ${currentAuthPreference.title} · ${currentAuthPreference.subtitle}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text(
-                text = "Supports Fingerprint, Face Lock, Device PIN & Vault PIN",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-        }
         }
     }
 }
@@ -232,7 +263,7 @@ private fun SecurityBadgeChip(
 
 /**
  * Fallback 6-digit hardware-encrypted Vault Passcode dialog shown ONLY when a device
- * has no biometric or system screen lock enrolled.
+ * has no biometric or system screen lock enrolled, or when Vault 6-Digit PIN mode is chosen.
  */
 @Composable
 fun VaultPasscodeDialog(

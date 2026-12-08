@@ -1,5 +1,7 @@
 package com.example.domain
 
+import java.util.Calendar
+
 enum class CardNetwork(val displayName: String, val expectedCvvLength: Int) {
     VISA("Visa", 3),
     MASTERCARD("Mastercard", 3),
@@ -118,12 +120,50 @@ enum class CardGradientStyle(
         midColor = 0xFF115E78,
         endColor = 0xFF061B24,
         shimmerColor = 0xFF67E8F9
+    ),
+    ROSE_GOLD_COUTURE(
+        id = "rose_gold_couture",
+        label = "Rose Gold",
+        startColor = 0xFF4A252C,
+        midColor = 0xFF7D434E,
+        endColor = 0xFF2B1318,
+        shimmerColor = 0xFFFBCFE8
+    ),
+    ROYAL_PLATINUM(
+        id = "royal_platinum",
+        label = "Platinum",
+        startColor = 0xFF1E293B,
+        midColor = 0xFF334155,
+        endColor = 0xFF0F172A,
+        shimmerColor = 0xFFE2E8F0
+    ),
+    CYBER_AURORA(
+        id = "cyber_aurora",
+        label = "Aurora",
+        startColor = 0xFF0F2942,
+        midColor = 0xFF1D4E5F,
+        endColor = 0xFF1F1638,
+        shimmerColor = 0xFF5EEAD4
+    ),
+    SOVEREIGN_ONYX_GOLD(
+        id = "sovereign_onyx_gold",
+        label = "Onyx Gold",
+        startColor = 0xFF1C1917,
+        midColor = 0xFF292524,
+        endColor = 0xFF0C0A09,
+        shimmerColor = 0xFFFBBF24
     );
 
     companion object {
         fun fromId(id: String): CardGradientStyle =
             entries.firstOrNull { it.id == id } ?: OBSIDIAN_CARBON
     }
+}
+
+enum class ExpiryStatus(val label: String) {
+    VALID("Active"),
+    EXPIRING_SOON("Expiring Soon"),
+    EXPIRED("Expired")
 }
 
 data class PaymentCard(
@@ -139,6 +179,9 @@ data class PaymentCard(
     val network: CardNetwork,
     val gradientId: String,
     val notes: String = "",
+    val isFavorite: Boolean = false,
+    val accessCount: Int = 0,
+    val lastAccessedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
@@ -154,10 +197,46 @@ data class PaymentCard(
         }
     val displayTitle: String
         get() = nickname.ifBlank { bankName.ifBlank { "${network.displayName} ${cardType.displayName}" } }
+    val normalizedBankFolder: String
+        get() = bankName.trim().ifBlank { "Other Bank" }
     val auditLabel: String
         get() = "$displayTitle •••• $last4"
     val gradientStyle: CardGradientStyle
         get() = CardGradientStyle.fromId(gradientId)
+
+    /**
+     * Number of months remaining until the end of the card's expiry month.
+     * Negative values indicate the card has already expired.
+     */
+    val monthsUntilExpiry: Int?
+        get() {
+            val expMonth = expiryMonth.toIntOrNull() ?: return null
+            val expYearRaw = expiryYear.toIntOrNull() ?: return null
+            if (expMonth !in 1..12) return null
+            val expYear = if (expYearRaw < 100) 2000 + expYearRaw else expYearRaw
+
+            val cal = Calendar.getInstance()
+            val currentYear = cal.get(Calendar.YEAR)
+            val currentMonth = cal.get(Calendar.MONTH) + 1
+            return (expYear - currentYear) * 12 + (expMonth - currentMonth)
+        }
+
+    val expiryStatus: ExpiryStatus
+        get() {
+            val months = monthsUntilExpiry ?: return ExpiryStatus.VALID
+            return when {
+                months < 0 -> ExpiryStatus.EXPIRED
+                months <= 3 -> ExpiryStatus.EXPIRING_SOON
+                else -> ExpiryStatus.VALID
+            }
+        }
+}
+
+enum class CardSortOption(val label: String) {
+    RECENTLY_ACCESSED("Recently Accessed"),
+    BANK_NAME("Bank (A–Z)"),
+    CARD_TYPE("Card Type (Credit/Debit)"),
+    MOST_USED("Most Used")
 }
 
 enum class AuditActionType(val displayLabel: String) {
@@ -166,12 +245,25 @@ enum class AuditActionType(val displayLabel: String) {
     NUMBER_COPIED("Card Number Copied"),
     CVV_COPIED("CVV Copied"),
     CARD_EDITED("Card Edited"),
-    CARD_DELETED("Card Deleted");
+    CARD_DELETED("Card Deleted"),
+    AUTH_FAILED("Failed Login Attempt"),
+    SCAN_SUCCEEDED("Card Scan Succeeded"),
+    SCAN_FAILED("Card Scan Incomplete"),
+    BACKUP_EXPORTED("Encrypted Backup Exported"),
+    VAULT_RESTORED("Vault Restored"),
+    LOGS_CLEARED("Activity History Cleared");
 
     companion object {
         fun fromStored(value: String): AuditActionType =
             entries.firstOrNull { it.name == value } ?: DETAILS_VIEWED
     }
+}
+
+enum class AuditDateFilter(val label: String, val windowMillis: Long?) {
+    ALL_TIME("All Dates", null),
+    TODAY("Today", 24L * 60 * 60 * 1000L),
+    LAST_7_DAYS("Last 7 Days", 7L * 24 * 60 * 60 * 1000L),
+    LAST_30_DAYS("Last 30 Days", 30L * 24 * 60 * 60 * 1000L)
 }
 
 data class AuditLogEntry(
@@ -180,6 +272,22 @@ data class AuditLogEntry(
     val actionType: AuditActionType,
     val authMethod: String,
     val timestampMillis: Long
+)
+
+/**
+ * Measured font geometry of the embossed/printed Card Number line from ML Kit OCR.
+ * Used to enforce that the Cardholder Name is extracted ONLY from lines printed in the
+ * same personalization font family (matching font height scale, monospaced character pitch/aspect
+ * ratio, ALL-CAPS casing, and lower personalization zone below the card number).
+ */
+data class CardFontSignature(
+    val fontHeightPx: Float,
+    val charPitchPx: Float,
+    val charAspectRatio: Float,
+    val panCenterY: Int = 0,
+    val panBottomY: Int = 0,
+    val panLeftX: Int = 0,
+    val capturedOnBackSide: Boolean = false
 )
 
 data class ScannedCardDraft(
@@ -191,17 +299,84 @@ data class ScannedCardDraft(
     val cvv: String = "",
     val cardType: CardType = CardType.CREDIT,
     val network: CardNetwork = CardNetwork.OTHER,
-    val luhnValid: Boolean = false
-)
+    val luhnValid: Boolean = false,
+    val numberFontSignature: CardFontSignature? = null,
+    val fontMatchedHolder: Boolean = false
+) {
+    val hasCoreDetails: Boolean
+        get() = luhnValid || (cardNumber.length >= 13 && (expiryMonth.isNotBlank() || cvv.isNotBlank()))
+}
 
-enum class ThemeMode(val label: String) {
-    SYSTEM("System"),
-    DARK("Dark"),
-    LIGHT("Light");
+enum class ThemeMode(
+    val label: String,
+    val subtitle: String,
+    val isDark: Boolean,
+    val previewPrimaryHex: Long,
+    val previewBgHex: Long
+) {
+    OBSIDIAN_GOLD(
+        label = "Obsidian Gold",
+        subtitle = "Deep obsidian carbon & brushed champagne gold",
+        isDark = true,
+        previewPrimaryHex = 0xFFD9B45A,
+        previewBgHex = 0xFF090D14
+    ),
+    EMERALD_RESERVE(
+        label = "Emerald Reserve",
+        subtitle = "Private-bank forest green & mint bullion",
+        isDark = true,
+        previewPrimaryHex = 0xFF34D399,
+        previewBgHex = 0xFF061512
+    ),
+    ROYAL_AMETHYST(
+        label = "Royal Amethyst",
+        subtitle = "Velvet plum & imperial lavender gold",
+        isDark = true,
+        previewPrimaryHex = 0xFFC084FC,
+        previewBgHex = 0xFF120B1D
+    ),
+    MIDNIGHT_SAPPHIRE(
+        label = "Midnight Sapphire",
+        subtitle = "Deep navy vault & ice sapphire accents",
+        isDark = true,
+        previewPrimaryHex = 0xFF60A5FA,
+        previewBgHex = 0xFF071124
+    ),
+    CRIMSON_SOVEREIGN(
+        label = "Crimson Sovereign",
+        subtitle = "Burgundy treasury & rose champagne",
+        isDark = true,
+        previewPrimaryHex = 0xFFFB7185,
+        previewBgHex = 0xFF1A080D
+    ),
+    IVORY_BOND_PAPER(
+        label = "Ivory Bond Paper",
+        subtitle = "Warm notary parchment, seal crimson & ink",
+        isDark = false,
+        previewPrimaryHex = 0xFF8C5E14,
+        previewBgHex = 0xFFFBF8F1
+    ),
+    ALABASTER_PLATINUM(
+        label = "Alabaster Light",
+        subtitle = "Crisp architectural alabaster & navy",
+        isDark = false,
+        previewPrimaryHex = 0xFF102A56,
+        previewBgHex = 0xFFF4F6FA
+    ),
+    SYSTEM(
+        label = "System Auto",
+        subtitle = "Follows your Android device dark/light setting",
+        isDark = true,
+        previewPrimaryHex = 0xFFD9B45A,
+        previewBgHex = 0xFF1E293B
+    );
 
     companion object {
-        fun fromStored(value: String?): ThemeMode =
-            entries.firstOrNull { it.name == value } ?: DARK
+        fun fromStored(value: String?): ThemeMode = when (value) {
+            "DARK" -> OBSIDIAN_GOLD
+            "LIGHT" -> IVORY_BOND_PAPER
+            else -> entries.firstOrNull { it.name == value } ?: OBSIDIAN_GOLD
+        }
     }
 }
 
@@ -209,31 +384,33 @@ enum class AuthPreference(
     val title: String,
     val subtitle: String
 ) {
+    FACE_OR_PIN(
+        title = "Face Lock + PIN",
+        subtitle = "Unlock with Face Lock or fallback to Device/Vault PIN"
+    ),
     FINGERPRINT(
         title = "Fingerprint Lock",
-        subtitle = "Authenticate specifically using your device Fingerprint sensor"
+        subtitle = "Authenticate specifically with your Fingerprint sensor"
     ),
     FACE_LOCK(
-        title = "Face Lock",
-        subtitle = "Authenticate using your device Face Unlock sensor"
+        title = "Face Lock Only",
+        subtitle = "Authenticate specifically with your Face Unlock sensor"
     ),
     BIOMETRIC_OR_PIN(
         title = "Fingerprint / Face + PIN",
-        subtitle = "Auto biometric unlock with device PIN/pattern fallback"
+        subtitle = "Biometric sensor with automatic Device PIN fallback"
     ),
     DEVICE_PIN_ONLY(
         title = "Device PIN / Pattern / Password",
-        subtitle = "Skip biometrics and unlock with device screen lock"
+        subtitle = "Unlock using your phone's screen lock credential"
     ),
     VAULT_PIN(
         title = "Vault 6-Digit PIN",
-        subtitle = "App-only hardware-encrypted 6-digit passcode"
+        subtitle = "Unlock using your app-only hardware-encrypted 6-digit PIN"
     );
 
     companion object {
         fun fromStored(value: String?): AuthPreference =
-            entries.firstOrNull { it.name == value } ?: BIOMETRIC_OR_PIN
+            entries.firstOrNull { it.name == value } ?: FACE_OR_PIN
     }
 }
-
-

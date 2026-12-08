@@ -22,6 +22,9 @@ data class EncryptedCardEntity(
     val cardType: String,
     val network: String,
     val gradientId: String,
+    val isFavorite: Boolean = false,
+    val accessCount: Int = 0,
+    val lastAccessedAt: Long? = null,
     val createdAt: Long,
     val updatedAt: Long
 )

@@ -18,6 +18,7 @@ class ThemePreferencesRepository(private val context: Context) {
     private val themeKey = stringPreferencesKey("theme_mode")
     private val authPrefKey = stringPreferencesKey("auth_preference")
     private val onboardingSeenKey = booleanPreferencesKey("has_seen_onboarding")
+    private val securitySetupDoneKey = booleanPreferencesKey("has_configured_security_lock")
 
     val themeMode: Flow<ThemeMode> = context.themeDataStore.data.map { prefs ->
         ThemeMode.fromStored(prefs[themeKey])
@@ -31,6 +32,10 @@ class ThemePreferencesRepository(private val context: Context) {
         prefs[onboardingSeenKey] ?: false
     }
 
+    val hasConfiguredSecurity: Flow<Boolean> = context.themeDataStore.data.map { prefs ->
+        prefs[securitySetupDoneKey] ?: false
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         context.themeDataStore.edit { prefs ->
             prefs[themeKey] = mode.name
@@ -40,12 +45,19 @@ class ThemePreferencesRepository(private val context: Context) {
     suspend fun setAuthPreference(preference: AuthPreference) {
         context.themeDataStore.edit { prefs ->
             prefs[authPrefKey] = preference.name
+            prefs[securitySetupDoneKey] = true
         }
     }
 
     suspend fun markOnboardingSeen() {
         context.themeDataStore.edit { prefs ->
             prefs[onboardingSeenKey] = true
+        }
+    }
+
+    suspend fun markSecurityConfigured() {
+        context.themeDataStore.edit { prefs ->
+            prefs[securitySetupDoneKey] = true
         }
     }
 }

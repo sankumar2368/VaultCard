@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,28 +26,45 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCard
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,12 +78,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.AuditActionType
+import com.example.domain.AuditDateFilter
 import com.example.domain.AuditLogEntry
-import com.example.ui.theme.AmberWarn
-import com.example.ui.theme.CrimsonDanger
-import com.example.ui.theme.EmeraldAccent
-import com.example.ui.theme.GoldAccent
+import com.example.domain.PaymentCard
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.themeAmberTextColor
+import com.example.ui.theme.themeBlueTextColor
+import com.example.ui.theme.themeCrimsonTextColor
+import com.example.ui.theme.themeCyanTextColor
+import com.example.ui.theme.themeEmeraldTextColor
+import com.example.ui.theme.themeGoldTextColor
+import com.example.ui.theme.themePurpleTextColor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,20 +96,48 @@ import java.util.Locale
 @Composable
 fun AuditLogScreen(
     logs: List<AuditLogEntry>,
+    cards: List<PaymentCard>,
     searchQuery: String,
     selectedFilter: AuditActionType?,
+    selectedCardLabel: String?,
+    selectedDateFilter: AuditDateFilter,
     onSearchQueryChange: (String) -> Unit,
     onFilterChange: (AuditActionType?) -> Unit,
+    onCardFilterChange: (String?) -> Unit,
+    onDateFilterChange: (AuditDateFilter) -> Unit,
+    onExportPdfToUri: (Uri, List<AuditLogEntry>) -> Unit,
+    onSharePdfReport: (List<AuditLogEntry>) -> Unit,
+    onClearHistoryAuthenticated: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val dateFormatter = remember {
         SimpleDateFormat("MMM dd, yyyy · hh:mm:ss a", Locale.getDefault())
     }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
 
-    val filteredLogs = remember(logs, searchQuery, selectedFilter) {
+    val cardLabelOptions = remember(cards, logs) {
+        val fromCards = cards.map { it.auditLabel }
+        val fromLogs = logs.map { it.cardLabel }.filter { it.contains("••••") }
+        (fromCards + fromLogs).distinct()
+    }
+
+    val filteredLogs = remember(
+        logs,
+        searchQuery,
+        selectedFilter,
+        selectedCardLabel,
+        selectedDateFilter
+    ) {
         val q = searchQuery.trim().lowercase()
+        val now = System.currentTimeMillis()
+        val cutoff = selectedDateFilter.windowMillis?.let { now - it }
+
         logs.filter { entry ->
-            val matchesFilter = selectedFilter == null || entry.actionType == selectedFilter
+            val matchesAction = selectedFilter == null || entry.actionType == selectedFilter
+            val matchesCard = selectedCardLabel == null ||
+                entry.cardLabel.equals(selectedCardLabel, ignoreCase = true) ||
+                entry.cardLabel.contains(selectedCardLabel, ignoreCase = true)
+            val matchesDate = cutoff == null || entry.timestampMillis >= cutoff
             val matchesSearch = if (q.isEmpty()) true else {
                 val formattedDate = dateFormatter.format(Date(entry.timestampMillis)).lowercase()
                 entry.cardLabel.lowercase().contains(q) ||
@@ -91,8 +145,26 @@ fun AuditLogScreen(
                     entry.authMethod.lowercase().contains(q) ||
                     formattedDate.contains(q)
             }
-            matchesFilter && matchesSearch
+            matchesAction && matchesCard && matchesDate && matchesSearch
         }
+    }
+
+    val pdfSaveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            onExportPdfToUri(uri, filteredLogs)
+        }
+    }
+
+    val failedAuthCount = remember(logs) {
+        logs.count { it.actionType == AuditActionType.AUTH_FAILED }
+    }
+    val scanSuccessCount = remember(logs) {
+        logs.count { it.actionType == AuditActionType.SCAN_SUCCEEDED }
+    }
+    val scanFailCount = remember(logs) {
+        logs.count { it.actionType == AuditActionType.SCAN_FAILED }
     }
 
     Box(
@@ -102,50 +174,155 @@ fun AuditLogScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 600.dp),
+                .widthIn(max = 620.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header banner
+            // Header & Tamper-Protected Status Card + PDF Export / Clear Actions
             item(key = "audit_header") {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant
-                    ),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.secondaryContainer),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.VerifiedUser,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(22.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.audit_log_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${logs.size} hardware-encrypted events · Protected against modification",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        // Security Counters: Failed Logins + Scan Success/Fail
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AuditCounterPill(
+                                label = "Failed Logins",
+                                value = failedAuthCount.toString(),
+                                accent = if (failedAuthCount > 0) themeCrimsonTextColor() else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            AuditCounterPill(
+                                label = "Scans OK",
+                                value = scanSuccessCount.toString(),
+                                accent = themeEmeraldTextColor(),
+                                modifier = Modifier.weight(1f)
+                            )
+                            AuditCounterPill(
+                                label = "Scans Incomplete",
+                                value = scanFailCount.toString(),
+                                accent = if (scanFailCount > 0) themeAmberTextColor() else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1.1f)
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.audit_log_title),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "${logs.size} encrypted events recorded locally",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+
+                        // Action Bar: Export PDF Report + Share PDF + Clear History (Auth Gated)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    pdfSaveLauncher.launch("VaultCard_Audit_Report.pdf")
+                                },
+                                modifier = Modifier
+                                    .weight(1.15f)
+                                    .height(44.dp)
+                                    .testTag("audit_save_pdf_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PictureAsPdf,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Export PDF",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { onSharePdfReport(filteredLogs) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("audit_share_pdf_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Share PDF",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { showClearConfirmDialog = true },
+                                enabled = logs.isNotEmpty(),
+                                modifier = Modifier
+                                    .weight(0.95f)
+                                    .height(44.dp)
+                                    .testTag("audit_clear_history_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteSweep,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Clear Log",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -193,8 +370,53 @@ fun AuditLogScreen(
                 )
             }
 
-            // Action type filter chips
-            item(key = "audit_filters") {
+            // Date Filter Row (All Dates, Today, Last 7 Days, Last 30 Days)
+            item(key = "audit_date_filters") {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(AuditDateFilter.entries) { dateOpt ->
+                        FilterChip(
+                            selected = selectedDateFilter == dateOpt,
+                            onClick = { onDateFilterChange(dateOpt) },
+                            label = { Text(dateOpt.label) },
+                            modifier = Modifier.testTag("audit_date_filter_${dateOpt.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            // Card Filter Row (Filter logs by specific Card)
+            if (cardLabelOptions.isNotEmpty()) {
+                item(key = "audit_card_filters") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        item(key = "card_filter_all") {
+                            FilterChip(
+                                selected = selectedCardLabel == null,
+                                onClick = { onCardFilterChange(null) },
+                                label = { Text("All Cards") },
+                                modifier = Modifier.testTag("audit_card_filter_all")
+                            )
+                        }
+                        items(cardLabelOptions) { label ->
+                            FilterChip(
+                                selected = selectedCardLabel == label,
+                                onClick = {
+                                    onCardFilterChange(if (selectedCardLabel == label) null else label)
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Activity Type Filter Chips
+            item(key = "audit_action_filters") {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -203,7 +425,7 @@ fun AuditLogScreen(
                         FilterChip(
                             selected = selectedFilter == null,
                             onClick = { onFilterChange(null) },
-                            label = { Text("All") },
+                            label = { Text("All Activities") },
                             modifier = Modifier.testTag("audit_filter_all")
                         )
                     }
@@ -225,7 +447,7 @@ fun AuditLogScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 48.dp, horizontal = 20.dp),
+                            .padding(vertical = 44.dp, horizontal = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -256,7 +478,7 @@ fun AuditLogScreen(
                             text = if (logs.isEmpty()) {
                                 stringResource(R.string.audit_empty_subtitle)
                             } else {
-                                "Try clearing your search term or selecting a different action filter."
+                                "Try clearing your card filter, date filter, or search term."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -280,6 +502,82 @@ fun AuditLogScreen(
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
+
+    if (showClearConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.DeleteSweep,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Clear Activity History?") },
+            text = {
+                Text(
+                    text = "This will erase prior activity log entries after verifying your identity (Fingerprint, Face Lock, or PIN). A tamper-evident 'Activity History Cleared' event will be recorded.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirmDialog = false
+                        onClearHistoryAuthenticated()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_clear_history_button")
+                ) {
+                    Text("Authenticate & Clear")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearConfirmDialog = false }
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AuditCounterPill(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = accent
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
 }
 
 @Composable
@@ -296,7 +594,6 @@ private fun AuditTimelineRow(
             .testTag("audit_entry_${entry.id}"),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Vertical timeline rail + action dot
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.width(36.dp)
@@ -325,15 +622,18 @@ private fun AuditTimelineRow(
             }
         }
 
-        // Event detail card
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
             ),
-            border = androidx.compose.foundation.BorderStroke(
+            border = BorderStroke(
                 width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
+                color = if (entry.actionType == AuditActionType.AUTH_FAILED) {
+                    themeCrimsonTextColor().copy(alpha = 0.6f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                }
             ),
             modifier = Modifier.weight(1f)
         ) {
@@ -401,11 +701,18 @@ private fun AuditTimelineRow(
     }
 }
 
+@Composable
 private fun actionVisuals(actionType: AuditActionType): Pair<ImageVector, Color> = when (actionType) {
-    AuditActionType.CARD_ADDED -> Icons.Default.AddCard to EmeraldAccent
-    AuditActionType.DETAILS_VIEWED -> Icons.Default.Visibility to GoldAccent
-    AuditActionType.NUMBER_COPIED -> Icons.Default.ContentCopy to Color(0xFF60A5FA)
-    AuditActionType.CVV_COPIED -> Icons.Default.Key to AmberWarn
-    AuditActionType.CARD_EDITED -> Icons.Default.Edit to Color(0xFFA78BFA)
-    AuditActionType.CARD_DELETED -> Icons.Default.DeleteOutline to CrimsonDanger
+    AuditActionType.CARD_ADDED -> Icons.Default.AddCard to themeEmeraldTextColor()
+    AuditActionType.DETAILS_VIEWED -> Icons.Default.Visibility to themeGoldTextColor()
+    AuditActionType.NUMBER_COPIED -> Icons.Default.ContentCopy to themeBlueTextColor()
+    AuditActionType.CVV_COPIED -> Icons.Default.Key to themeAmberTextColor()
+    AuditActionType.CARD_EDITED -> Icons.Default.Edit to themePurpleTextColor()
+    AuditActionType.CARD_DELETED -> Icons.Default.DeleteOutline to themeCrimsonTextColor()
+    AuditActionType.AUTH_FAILED -> Icons.Default.ErrorOutline to themeCrimsonTextColor()
+    AuditActionType.SCAN_SUCCEEDED -> Icons.Default.DocumentScanner to themeEmeraldTextColor()
+    AuditActionType.SCAN_FAILED -> Icons.Default.WarningAmber to themeAmberTextColor()
+    AuditActionType.BACKUP_EXPORTED -> Icons.Default.Backup to themeCyanTextColor()
+    AuditActionType.VAULT_RESTORED -> Icons.Default.Restore to themeEmeraldTextColor()
+    AuditActionType.LOGS_CLEARED -> Icons.Default.DeleteSweep to themeAmberTextColor()
 }

@@ -26,6 +26,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,6 +98,7 @@ import com.example.R
 import com.example.domain.LuhnValidator
 import com.example.domain.ScannedCardDraft
 import com.example.scanner.CardOcrParser
+import com.example.scanner.OcrLineMeta
 import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -113,7 +115,8 @@ private enum class ScanSide { FRONT, BACK }
 fun CardScannerScreen(
     onClose: () -> Unit,
     onManualEntry: () -> Unit,
-    onScanComplete: (ScannedCardDraft) -> Unit
+    onScanComplete: (ScannedCardDraft) -> Unit,
+    onScanAborted: (ScannedCardDraft) -> Unit = {}
 ) {
     val context = LocalContext.current
     var hasCameraPermission by remember {
@@ -134,11 +137,16 @@ fun CardScannerScreen(
     var torchEnabled by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
 
+    val handleClose: () -> Unit = {
+        onScanAborted(draft)
+        onClose()
+    }
+
     BackHandler {
         if (scanSide == ScanSide.BACK) {
             scanSide = ScanSide.FRONT
         } else {
-            onClose()
+            handleClose()
         }
     }
 
@@ -161,16 +169,15 @@ fun CardScannerScreen(
             CameraPermissionRequestContent(
                 onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
                 onManualEntry = onManualEntry,
-                onClose = onClose
+                onClose = handleClose
             )
         } else {
             OfflineCameraPreview(
-                scanSide = scanSide,
                 onCameraReady = { boundCamera = it },
-                onLinesRecognized = { lines ->
+                onLinesRecognized = { metaLines ->
                     draft = when (scanSide) {
-                        ScanSide.FRONT -> CardOcrParser.mergeFrontText(draft, lines)
-                        ScanSide.BACK -> CardOcrParser.mergeBackText(draft, lines)
+                        ScanSide.FRONT -> CardOcrParser.mergeFrontLines(draft, metaLines)
+                        ScanSide.BACK -> CardOcrParser.mergeBackLines(draft, metaLines)
                     }
                 }
             )
@@ -192,7 +199,7 @@ fun CardScannerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 IconButton(
-                    onClick = onClose,
+                    onClick = handleClose,
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
@@ -271,17 +278,17 @@ fun CardScannerScreen(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color(0xE6080C14),
+                                Color(0xEE080C14),
                                 Color(0xFF080C14)
                             )
                         )
                     )
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 AnimatedContent(targetState = scanSide, label = "scanner_hint") { side ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             text = if (side == ScanSide.FRONT) {
                                 stringResource(R.string.scanner_front_hint)
@@ -289,12 +296,12 @@ fun CardScannerScreen(
                                 stringResource(R.string.scanner_back_hint)
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = Color.White.copy(alpha = 0.9f),
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            text = "On-device ML Kit OCR · Zero images saved to disk",
+                            text = "Matches Cardholder Name to Card Number font · Tap any badge to re-read",
                             style = MaterialTheme.typography.labelSmall,
                             color = EmeraldAccent,
                             textAlign = TextAlign.Center,
@@ -303,7 +310,7 @@ fun CardScannerScreen(
                     }
                 }
 
-                // Live detected field badges
+                // Live detected field badges (tapping any detected chip clears it so OCR can re-scan cleanly)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -311,24 +318,34 @@ fun CardScannerScreen(
                 ) {
                     DetectedFieldChip(
                         label = "Type",
-                        value = draft.cardType.displayName
+                        value = draft.cardType.displayName,
+                        onReset = null
                     )
                     DetectedFieldChip(
                         label = "Bank",
-                        value = draft.bankName.ifBlank { null }
+                        value = draft.bankName.ifBlank { null },
+                        onReset = if (draft.bankName.isNotBlank()) {
+                            { draft = draft.copy(bankName = "") }
+                        } else null
                     )
                     DetectedFieldChip(
-                        label = "Holder",
-                        value = draft.cardholderName.ifBlank { null }
+                        label = if (draft.fontMatchedHolder) "Holder · Font ✓" else "Holder",
+                        value = draft.cardholderName.ifBlank { null },
+                        onReset = if (draft.cardholderName.isNotBlank()) {
+                            { draft = draft.copy(cardholderName = "", fontMatchedHolder = false) }
+                        } else null
                     )
                     DetectedFieldChip(
-                        label = if (draft.luhnValid) "Number · Luhn ✓" else "Number",
+                        label = if (draft.luhnValid) "Number · Font ✓" else "Number",
                         value = if (draft.cardNumber.length >= 4) {
                             LuhnValidator.formatMasked(draft.cardNumber, draft.network)
                         } else {
                             null
                         },
-                        isMono = true
+                        isMono = true,
+                        onReset = if (draft.cardNumber.isNotBlank()) {
+                            { draft = draft.copy(cardNumber = "", luhnValid = false, numberFontSignature = null) }
+                        } else null
                     )
                     DetectedFieldChip(
                         label = "Expiry",
@@ -337,12 +354,18 @@ fun CardScannerScreen(
                         } else {
                             null
                         },
-                        isMono = true
+                        isMono = true,
+                        onReset = if (draft.expiryMonth.isNotBlank()) {
+                            { draft = draft.copy(expiryMonth = "", expiryYear = "") }
+                        } else null
                     )
                     DetectedFieldChip(
                         label = "CVV",
                         value = if (draft.cvv.isNotBlank()) "•".repeat(draft.cvv.length) else null,
-                        isMono = true
+                        isMono = true,
+                        onReset = if (draft.cvv.isNotBlank()) {
+                            { draft = draft.copy(cvv = "") }
+                        } else null
                     )
                 }
 
@@ -351,13 +374,13 @@ fun CardScannerScreen(
                 if (scanSide == ScanSide.FRONT) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedButton(
                             onClick = onManualEntry,
                             modifier = Modifier
-                                .weight(1f)
-                                .height(52.dp)
+                                .weight(0.95f)
+                                .height(50.dp)
                                 .testTag("scanner_manual_button"),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = Color.White
@@ -370,9 +393,9 @@ fun CardScannerScreen(
                             Icon(
                                 imageVector = Icons.Default.Edit,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(text = stringResource(R.string.action_manual_entry))
                         }
 
@@ -380,7 +403,7 @@ fun CardScannerScreen(
                             onClick = { scanSide = ScanSide.BACK },
                             modifier = Modifier
                                 .weight(1.25f)
-                                .height(52.dp)
+                                .height(50.dp)
                                 .testTag("scanner_next_back_button"),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = GoldAccent,
@@ -399,16 +422,42 @@ fun CardScannerScreen(
                             )
                         }
                     }
+
+                    // If card has all details on one side only, allow direct Review & Save from Step 1
+                    if (draft.luhnValid && (draft.expiryMonth.isNotBlank() || draft.cvv.isNotBlank())) {
+                        Button(
+                            onClick = { onScanComplete(draft) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("scanner_single_side_save_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldAccent,
+                                contentColor = Color(0xFF041C19)
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VerifiedUser,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Single-Sided Card Ready · Review & Save Now",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedButton(
                             onClick = { scanSide = ScanSide.FRONT },
                             modifier = Modifier
-                                .weight(1f)
-                                .height(52.dp)
+                                .weight(0.95f)
+                                .height(50.dp)
                                 .testTag("scanner_retake_front_button"),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = Color.White
@@ -421,9 +470,9 @@ fun CardScannerScreen(
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(text = stringResource(R.string.action_retake_front))
                         }
 
@@ -431,7 +480,7 @@ fun CardScannerScreen(
                             onClick = { onScanComplete(draft) },
                             modifier = Modifier
                                 .weight(1.25f)
-                                .height(52.dp)
+                                .height(50.dp)
                                 .testTag("scanner_review_save_button"),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = EmeraldAccent,
@@ -460,7 +509,8 @@ fun CardScannerScreen(
 private fun DetectedFieldChip(
     label: String,
     value: String?,
-    isMono: Boolean = false
+    isMono: Boolean = false,
+    onReset: (() -> Unit)? = null
 ) {
     val detected = !value.isNullOrBlank()
     Row(
@@ -476,16 +526,19 @@ private fun DetectedFieldChip(
                 else Color.White.copy(alpha = 0.15f),
                 shape = RoundedCornerShape(10.dp)
             )
+            .let { mod ->
+                if (detected && onReset != null) mod.clickable { onReset() } else mod
+            }
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         if (detected) {
             Icon(
                 imageVector = Icons.Default.CheckCircle,
                 contentDescription = null,
                 tint = EmeraldAccent,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(13.dp)
             )
         }
         Text(
@@ -496,6 +549,14 @@ private fun DetectedFieldChip(
             color = if (detected) Color.White else Color.White.copy(alpha = 0.55f),
             maxLines = 1
         )
+        if (detected && onReset != null) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Clear $label",
+                tint = Color.White.copy(alpha = 0.7f),
+                modifier = Modifier.size(12.dp)
+            )
+        }
     }
 }
 
@@ -526,7 +587,7 @@ private fun CardScanOverlay(
         val cardWidth = size.width * 0.88f
         val cardHeight = cardWidth / 1.586f
         val left = (size.width - cardWidth) / 2f
-        val top = (size.height * 0.42f) - (cardHeight / 2f)
+        val top = (size.height * 0.38f) - (cardHeight / 2f)
         val cornerRadius = 20.dp.toPx()
 
         val cardRect = Rect(left, top, left + cardWidth, top + cardHeight)
@@ -539,12 +600,10 @@ private fun CardScanOverlay(
             )
         }
 
-        // Dimmed backdrop outside card cutout
         clipPath(cutoutPath, clipOp = ClipOp.Difference) {
             drawRect(color = Color.Black.copy(alpha = 0.64f))
         }
 
-        // Subtle card frame border
         drawRoundRect(
             color = Color.White.copy(alpha = 0.22f),
             topLeft = Offset(left, top),
@@ -553,7 +612,6 @@ private fun CardScanOverlay(
             style = Stroke(width = 1.5.dp.toPx())
         )
 
-        // Glowing corner brackets
         val bracketLen = 28.dp.toPx()
         val strokeWidth = 4.dp.toPx()
         val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
@@ -571,7 +629,6 @@ private fun CardScanOverlay(
         drawLine(frameAccent, Offset(left + cardWidth, top + cardHeight - bracketLen), Offset(left + cardWidth, top + cardHeight - cornerRadius), strokeWidth, StrokeCap.Round)
         drawLine(frameAccent, Offset(left + cardWidth - cornerRadius, top + cardHeight), Offset(left + cardWidth - bracketLen, top + cardHeight), strokeWidth, StrokeCap.Round)
 
-        // Guide cue inside card: magnetic stripe & CVV box on BACK, chip outline on FRONT
         if (scanSide == ScanSide.FRONT) {
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.25f),
@@ -581,13 +638,11 @@ private fun CardScanOverlay(
                 style = stroke
             )
         } else {
-            // Magnetic stripe band
             drawRect(
                 color = Color.White.copy(alpha = 0.16f),
                 topLeft = Offset(left + 4.dp.toPx(), top + cardHeight * 0.14f),
                 size = androidx.compose.ui.geometry.Size(cardWidth - 8.dp.toPx(), cardHeight * 0.18f)
             )
-            // Signature/CVV highlight strip
             drawRoundRect(
                 color = GoldAccent.copy(alpha = 0.45f),
                 topLeft = Offset(left + cardWidth * 0.62f, top + cardHeight * 0.43f),
@@ -597,7 +652,6 @@ private fun CardScanOverlay(
             )
         }
 
-        // Animated horizontal laser beam
         val beamY = top + (cardHeight * beamProgress)
         drawLine(
             brush = Brush.horizontalGradient(
@@ -619,9 +673,8 @@ private fun CardScanOverlay(
 @OptIn(ExperimentalGetImage::class)
 @Composable
 private fun OfflineCameraPreview(
-    scanSide: ScanSide,
     onCameraReady: (Camera) -> Unit,
-    onLinesRecognized: (List<String>) -> Unit
+    onLinesRecognized: (List<OcrLineMeta>) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -666,7 +719,7 @@ private fun OfflineCameraPreview(
 
                 imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
                     val now = System.currentTimeMillis()
-                    if (now - lastAnalyzedMillis.get() < 320L) {
+                    if (now - lastAnalyzedMillis.get() < 300L) {
                         imageProxy.close()
                         return@setAnalyzer
                     }
@@ -678,19 +731,51 @@ private fun OfflineCameraPreview(
                         return@setAnalyzer
                     }
 
-                    // Process strictly in RAM; never write any bitmap or image file to disk
-                    val inputImage = InputImage.fromMediaImage(
-                        mediaImage,
-                        imageProxy.imageInfo.rotationDegrees
-                    )
+                    val rotation = imageProxy.imageInfo.rotationDegrees
+                    val rotatedWidth = if (rotation == 90 || rotation == 270) imageProxy.height else imageProxy.width
+                    val rotatedHeight = if (rotation == 90 || rotation == 270) imageProxy.width else imageProxy.height
+
+                    val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
                     textRecognizer.process(inputImage)
                         .addOnSuccessListener { visionText ->
-                            val lines = visionText.textBlocks
+                            // Filter lines to the card-frame Region of Interest (ROI) so desk/background text is ignored,
+                            // and capture exact glyph height, width, character pitch, and Y-baseline for font matching.
+                            val minX = (rotatedWidth * 0.04f).toInt()
+                            val maxX = (rotatedWidth * 0.96f).toInt()
+                            val minY = (rotatedHeight * 0.10f).toInt()
+                            val maxY = (rotatedHeight * 0.74f).toInt()
+
+                            val metaLines = visionText.textBlocks
                                 .flatMap { block -> block.lines }
-                                .map { line -> line.text }
-                            if (lines.isNotEmpty()) {
+                                .filter { line ->
+                                    val box = line.boundingBox ?: return@filter true
+                                    val cx = box.centerX()
+                                    val cy = box.centerY()
+                                    cx in minX..maxX && cy in minY..maxY
+                                }
+                                .sortedBy { it.boundingBox?.top ?: 0 }
+                                .map { line ->
+                                    val box = line.boundingBox
+                                    val elemHeights = line.elements.mapNotNull { el ->
+                                        el.boundingBox?.height()?.takeIf { it > 0 }
+                                    }
+                                    val avgElemHeight = if (elemHeights.isNotEmpty()) {
+                                        elemHeights.average().toFloat()
+                                    } else {
+                                        0f
+                                    }
+                                    OcrLineMeta(
+                                        text = line.text,
+                                        top = box?.top ?: 0,
+                                        bottom = box?.bottom ?: 0,
+                                        left = box?.left ?: 0,
+                                        right = box?.right ?: 0,
+                                        elementHeightAvg = avgElemHeight
+                                    )
+                                }
+                            if (metaLines.isNotEmpty()) {
                                 mainExecutor.execute {
-                                    latestCallback.value(lines)
+                                    latestCallback.value(metaLines)
                                 }
                             }
                         }
@@ -710,7 +795,6 @@ private fun OfflineCameraPreview(
                     onCameraReady(camera)
                 }
             } catch (_: Exception) {
-                // Camera unavailable on device/emulator; user can still use manual entry
             }
         }, mainExecutor)
 

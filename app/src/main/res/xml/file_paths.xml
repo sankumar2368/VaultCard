@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- Strictly confines FileProvider sharing to the read-only exported APK copy in cache -->
+    <!-- Strictly confines FileProvider sharing to the read-only exported APK and PDF report cache -->
     <cache-path
         name="shared_apk"
         path="shared_apk/" />
+    <cache-path
+        name="exported_reports"
+        path="exported_reports/" />
 </paths>

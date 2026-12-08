@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [EncryptedCardEntity::class, EncryptedAuditLogEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class VaultDatabase : RoomDatabase() {
@@ -18,13 +20,25 @@ abstract class VaultDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: VaultDatabase? = null
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE encrypted_cards ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE encrypted_cards ADD COLUMN accessCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE encrypted_cards ADD COLUMN lastAccessedAt INTEGER")
+            }
+        }
+
         fun getInstance(context: Context): VaultDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     VaultDatabase::class.java,
                     "vaultcard_encrypted.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
